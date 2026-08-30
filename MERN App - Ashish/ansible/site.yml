@@ -1,0 +1,76 @@
+---
+- name: Configure MongoDB database node
+  hosts: db
+  become: true
+  roles:
+    - common
+    - mongodb
+
+- name: Configure web server and deploy app
+  hosts: web
+  become: true
+  roles:
+    - common
+    - nodejs
+  tasks:
+    - name: Clone TravelMemory repository
+      ansible.builtin.git:
+        repo: https://github.com/UnpredictablePrashant/TravelMemory.git
+        dest: /opt/travelmemory
+        version: master
+        force: true
+
+    - name: Create backend env file
+      ansible.builtin.copy:
+        dest: /opt/travelmemory/backend/.env
+        content: |
+          PORT=3001
+          MONGO_URI=mongodb://travelmemory:TravelMemory123@{{ hostvars['db']['ansible_host'] }}:27017/travelmemory?authSource=admin
+        mode: '0600'
+
+    - name: Install backend dependencies
+      ansible.builtin.command: npm install
+      args:
+        chdir: /opt/travelmemory/backend
+      changed_when: true
+
+    - name: Create frontend env file
+      ansible.builtin.copy:
+        dest: /opt/travelmemory/frontend/.env
+        content: |
+          REACT_APP_BACKEND_URL=http://{{ ansible_default_ipv4.address }}:3001
+        mode: '0600'
+
+    - name: Install frontend dependencies
+      ansible.builtin.command: npm install
+      args:
+        chdir: /opt/travelmemory/frontend
+      changed_when: true
+
+    - name: Build frontend static assets
+      ansible.builtin.command: npm run build
+      args:
+        chdir: /opt/travelmemory/frontend
+      changed_when: true
+
+    - name: Start backend server with PM2
+      ansible.builtin.command: npm install -g pm2
+      changed_when: true
+
+    - name: Ensure backend process is running
+      ansible.builtin.command: pm2 start index.js --name travelmemory-backend
+      args:
+        chdir: /opt/travelmemory/backend
+      changed_when: true
+
+    - name: Ensure frontend is served via serve
+      ansible.builtin.command: npm install -g serve
+      changed_when: true
+
+    - name: Start frontend static server on port 3000
+      ansible.builtin.command: serve -s build -l 3000
+      args:
+        chdir: /opt/travelmemory/frontend
+      async: 60
+      poll: 0
+      changed_when: true
